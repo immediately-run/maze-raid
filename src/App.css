@@ -170,3 +170,10 @@ tbody .mine th { color: var(--ours); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* The platform's button is 26px tall and wide enough to reach the middle of a phone held upright.
+   The host does not report it as an inset, so the score sits below it. */
+@media (max-width: 599px) {
+  .scorebar { top: 34px; }
+  .news { top: 88px; }
+}
