@@ -20,9 +20,13 @@ export default function Invite({ url }: { url: string }) {
         <p className="hint">They scan this with their camera, or open the link you send them.</p>
         <input ref={field} className="url" readOnly value={url} aria-label="Invite link" />
         <button type="button" className="btn btn-ghost" onClick={copy}>
-          <span role="status">{state === 'copied' ? 'Link copied' : 'Copy link'}</span>
+          {state === 'copied' ? 'Link copied' : 'Copy link'}
         </button>
-        {state === 'select' && <p className="hint warn">The link is selected. Copy it from your phone’s menu.</p>}
+        {state === 'select' && (
+          <p className="hint warn" role="alert">
+            The link is selected. Copy it from your phone’s menu.
+          </p>
+        )}
       </div>
     </section>
   );
