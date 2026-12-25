@@ -6,6 +6,8 @@ export interface News {
   /** 'good' and 'bad' are from our team's side. */
   tone: 'good' | 'bad' | 'plain';
   sound?: SoundName;
+  /** Not worth replacing other news for. */
+  minor?: boolean;
 }
 
 /** What an event means to the person holding this phone, or null if it can pass unsaid. */
@@ -36,6 +38,10 @@ export function describe(e: GameEvent, roster: RosterEntry[], me: string): News 
     case 'tag':
       if (e.who === me) return { text: `Tagged by ${name(e.by)}`, tone: 'bad', sound: 'tagged' };
       if (e.by === me) return { text: `You tagged ${name(e.who)}`, tone: 'good', sound: 'tag' };
+      return null;
+    case 'portal':
+      return { text: 'A portal is opening', tone: 'plain', sound: 'portal', minor: true };
+    case 'warp':
       return null;
     case 'sudden':
       return { text: 'Level! Next flag wins', tone: 'plain', sound: 'alarm' };

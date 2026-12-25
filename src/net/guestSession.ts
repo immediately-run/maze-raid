@@ -1,7 +1,8 @@
 import { DT, TICK_RATE } from '../game/constants.ts';
 import { createMaze, type Maze } from '../game/maze.ts';
 import { stepBody } from '../game/movement.ts';
-import type { Body, MatchPhase, Point } from '../game/types.ts';
+import { portalAt, stepPortals } from '../game/portals.ts';
+import type { Body, MatchPhase, Point, Portal } from '../game/types.ts';
 import { createLink, type Link } from './link.ts';
 import {
   BIT,
@@ -274,11 +275,13 @@ export class GuestSession extends SessionBase implements Session {
 
   /** Take the host's word for where we were, then replay what it has not seen yet. */
   private reconcile(me: NonNullable<Snapshot['me']>, ack: number, phase: MatchPhase): void {
-    const [x, y, vx, vy, dash, cooldown, stun, carrying] = me;
+    const [x, y, vx, vy, dash, cooldown, stun, carrying, arrived] = me;
     const old = this.body;
-    const body: Body = { x, y, vx, vy, dash, cooldown, stun, carrying: carrying === 1, pace: 1 };
+    const body: Body = {
+      x, y, vx, vy, dash, cooldown, stun, carrying: carrying === 1, arrived: arrived === 1, pace: 1,
+    };
     this.pending = this.pending.filter((p) => p.n > ack);
-    if (moving(phase)) for (const p of this.pending) stepBody(body, unpackInput(p.row), this.maze!);
+    if (moving(phase)) this.pending.forEach((p, i) => this.predict(body, p.row, i + 1));
     this.body = body;
     if (!old) {
       this.before = { x: body.x, y: body.y };
@@ -296,6 +299,19 @@ export class GuestSession extends SessionBase implements Session {
     this.error = { x: this.error.x + dx, y: this.error.y + dy };
   }
 
+  /**
+   * One tick of our own avatar, `ahead` ticks after the newest snapshot: a portal that has closed
+   * on the host by the time this input gets there must not take us here either.
+   */
+  private predict(body: Body, row: InputRow, ahead: number): boolean {
+    stepBody(body, unpackInput(row), this.maze!);
+    return stepPortals(body, this.portals(this.snapshots.at(-1), ahead * DT)) !== null;
+  }
+
+  private portals(s: Snapshot | undefined, later: number): Portal[] {
+    return (s?.o ?? []).map(([kind, x, y, left]) => portalAt(this.maze!, x, y, kind, left / 100 - later));
+  }
+
   // ---- playing
 
   private pump = (): void => {
@@ -311,7 +327,11 @@ export class GuestSession extends SessionBase implements Session {
       const row = packInput(this.readControls());
       this.pending.push({ n: ++this.inputNumber, row });
       if (this.pending.length > TICK_RATE * 2) this.pending.shift();
-      if (moving(phase)) stepBody(this.body, unpackInput(row), this.maze!);
+      if (moving(phase) && this.predict(this.body, row, this.pending.length)) {
+        // Through a portal: be there, do not slide there.
+        this.before = { x: this.body.x, y: this.body.y };
+        this.error = { x: 0, y: 0 };
+      }
       this.link?.sendFast({
         t: 'i',
         n: this.inputNumber,
@@ -373,6 +393,7 @@ export class GuestSession extends SessionBase implements Session {
       avatars,
       me: me < avatars.length ? me : -1,
       flags: [flag(0), flag(1)],
+      portals: this.portals(latest, 0),
       cooldown: this.body?.cooldown ?? 0,
       stun: this.body?.stun ?? 0,
     };

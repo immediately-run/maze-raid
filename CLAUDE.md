@@ -4,6 +4,7 @@ Capture the flag in a maze: people on their own phones against bots, over WebRTC
 
 - `src/game/`: the rules, with no browser in them. `match.ts` steps a match, `movement.ts` moves
   one player (host and guests run the same function, so prediction is exact), `bots.ts` steers.
+  `portals.ts` places portals and moves people through them; guests predict that as well.
 - `src/net/`: `hostSession.ts` runs the match on the phone that made the room; `guestSession.ts`
   predicts its own avatar and is corrected. `link.ts` is one WebRTC connection. `signaling.ts`
   carries only the sealed handshake, over public relays.

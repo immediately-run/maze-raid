@@ -26,6 +26,8 @@ export interface Body {
   /** Seconds left before a tagged player may move again. */
   stun: number;
   carrying: boolean;
+  /** Still standing on the portal end they came out of. */
+  arrived: boolean;
   /** Bots run at a fraction of full speed, by difficulty. */
   pace: number;
 }
@@ -60,6 +62,15 @@ export interface Flag extends Point {
   timer: number;
 }
 
+export interface Portal {
+  /** Which of the two looks it has, so two open portals can be told apart. */
+  kind: number;
+  a: Point;
+  b: Point;
+  /** Seconds until it closes, counting the time it takes to form. */
+  left: number;
+}
+
 export type MatchPhase = 'countdown' | 'play' | 'sudden' | 'over';
 
 export type GameEvent =
@@ -68,6 +79,8 @@ export type GameEvent =
   | { t: 'drop'; who: string }
   | { t: 'return'; team: Team; who: string | null }
   | { t: 'capture'; who: string; team: Team }
+  | { t: 'portal' }
+  | { t: 'warp'; who: string; from: Point; to: Point }
   | { t: 'go' }
   | { t: 'sudden' }
   | { t: 'over' };

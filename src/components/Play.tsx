@@ -90,9 +90,14 @@ export default function Play({ session, ui, settings, muted, onMuted, onLeave }:
       }
       renderer.react(h.events, me);
       for (const event of h.events) {
+        if (event.t === 'warp' && event.who === me) {
+          playSound('warp');
+          buzz(30);
+        }
         const item = describe(event, roster, me);
         if (!item) continue;
-        setNews({ ...item, id: performance.now() });
+        const next = { ...item, id: performance.now() };
+        setNews((shown) => (item.minor && shown ? shown : next));
         if (item.sound) playSound(item.sound);
         if (event.t === 'tag' && event.who === me) buzz([60, 40, 60]);
         if (event.t === 'grab' && event.who === me) buzz(40);

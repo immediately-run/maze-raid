@@ -1,9 +1,10 @@
-import { WALL_HALF } from '../game/constants.ts';
+import { PORTAL_OPEN_TIME, WALL_HALF } from '../game/constants.ts';
 import { territory, wallRuns, type Maze } from '../game/maze.ts';
-import type { GameEvent, Point } from '../game/types.ts';
+import { isOpen } from '../game/portals.ts';
+import type { GameEvent, Point, Portal } from '../game/types.ts';
 import { STICK_RADIUS, type StickView } from '../input/controls.ts';
 import type { Avatar, Frame, FrameFlag } from '../net/session.ts';
-import { GROUND, INK, personColor, TEAM_COLOR, WALL_SIDE } from './palette.ts';
+import { GROUND, INK, personColor, PORTAL_COLOR, TEAM_COLOR, WALL_SIDE } from './palette.ts';
 
 interface Particle extends Point {
   vx: number;
@@ -70,6 +71,7 @@ export class Renderer {
         if (e.who === me && !calm()) this.shake = 1;
       }
       if (e.t === 'capture') this.burst(this.positions.get(e.who), TEAM_COLOR[e.team], 40);
+      if (e.t === 'warp') for (const at of [e.from, e.to]) this.burst(at, INK, 14);
       if (e.t === 'grab') this.burst(this.positions.get(e.who), INK, 12);
     }
   }
@@ -105,6 +107,7 @@ export class Renderer {
 
     this.ground(maze, now);
     for (const flag of frame.flags) this.base(maze, flag, now);
+    for (const p of frame.portals) for (const end of [p.a, p.b]) portal(ctx, p, end, now);
     this.drawWallTops(maze);
     this.sparks(dt);
     for (const flag of frame.flags) if (flag.state !== 'carried') pennant(ctx, flag, flag.x, flag.y, now);
@@ -121,7 +124,7 @@ export class Renderer {
 
   private aim(target: Point & { facing: number }, dt: number): void {
     const goal = { x: target.x + Math.cos(target.facing) * 0.5, y: target.y + Math.sin(target.facing) * 0.5 };
-    if (!this.camera || Math.hypot(goal.x - this.camera.x, goal.y - this.camera.y) > 6) {
+    if (!this.camera || Math.hypot(goal.x - this.camera.x, goal.y - this.camera.y) > 4) {
       this.camera = goal;
       return;
     }
@@ -358,6 +361,16 @@ export class Renderer {
     ctx.fill();
     ctx.drawImage(this.walls!.map, 0, 0, MAP_WIDTH, maze.h * unit);
     ctx.globalAlpha = 1;
+    ctx.lineWidth = 1.8;
+    for (const p of frame.portals) {
+      ctx.strokeStyle = PORTAL_COLOR[p.kind];
+      ctx.globalAlpha = isOpen(p) ? 1 : 0.5;
+      for (const end of [p.a, p.b]) {
+        circle(ctx, end.x * unit, end.y * unit, 3.8);
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
     const ours = avatars.filter((a) => a.team === 0 && !a.stunned);
     avatars.forEach((a, i) => {
       const seen = a.team === 0 || a.carrying || ours.some((o) => Math.hypot(o.x - a.x, o.y - a.y) < SPOT_DIST);
@@ -413,6 +426,47 @@ function drawWalls(m: Maze): { path: Path2D; map: HTMLCanvasElement } {
 function circle(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
+}
+
+/** A whirl on the floor. The bright ring around it runs down as it gets ready to close. */
+function portal(ctx: CanvasRenderingContext2D, p: Portal, at: Point, now: number): void {
+  const color = PORTAL_COLOR[p.kind];
+  const open = isOpen(p);
+  const spin = (calm() ? 0 : now / 420) * (p.kind === 0 ? 1 : -1);
+  const size = open ? Math.min(1, p.left * 4) : 0.55;
+  ctx.save();
+  ctx.translate(at.x, at.y);
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = color;
+  if (open) {
+    ctx.fillStyle = '#08070f';
+    circle(ctx, 0, 0, 0.36 * size);
+    ctx.fill();
+    ctx.fillStyle = color;
+    ctx.globalAlpha = 0.22;
+    circle(ctx, 0, 0, 0.44 * size);
+    ctx.fill();
+  }
+  ctx.globalAlpha = open ? 1 : 0.6;
+  ctx.lineWidth = 0.05;
+  for (let arm = 0; arm < 3; arm++) {
+    ctx.beginPath();
+    for (let i = 0; i <= 8; i++) {
+      const angle = spin + (arm * Math.PI * 2) / 3 + (i / 8) * 2.4 * (p.kind === 0 ? 1 : -1);
+      const r = (0.05 + (i / 8) * 0.26) * size;
+      ctx.lineTo(Math.cos(angle) * r, Math.sin(angle) * r);
+    }
+    ctx.stroke();
+  }
+  ctx.lineWidth = 0.06;
+  ctx.beginPath();
+  if (open) ctx.arc(0, 0, 0.44 * size, -Math.PI / 2, -Math.PI / 2 + (p.left / PORTAL_OPEN_TIME) * Math.PI * 2);
+  else {
+    ctx.setLineDash([0.1, 0.13]);
+    ctx.arc(0, 0, 0.44, spin, spin + Math.PI * 2);
+  }
+  ctx.stroke();
+  ctx.restore();
 }
 
 function eyes(ctx: CanvasRenderingContext2D, facing: number): void {

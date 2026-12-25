@@ -22,6 +22,18 @@ export const FLAG_RETURN_TIME = 12;
 /** How long nobody can pick up or return a flag that was just dropped. */
 export const FLAG_LOOSE_TIME = 1;
 
+/** Seconds a portal shows itself before it works, and then stays open. */
+export const PORTAL_FORM_TIME = 1.5;
+export const PORTAL_OPEN_TIME = 10;
+/** The quiet time before the next portal, picked at random between these. */
+export const PORTAL_GAP = [5, 11] as const;
+export const PORTAL_DIST = 0.4;
+/** Its ends are at least this far apart, and this many steps from either flag. */
+export const PORTAL_FAR = 6;
+export const PORTAL_FROM_BASE = 6;
+/** Nobody can be tagged in the moment they step out. */
+export const PORTAL_SHIELD = 0.7;
+
 export const COUNTDOWN = 3;
 export const MATCH_TIME = 240;
 export const SUDDEN_TIME = 60;

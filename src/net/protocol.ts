@@ -2,7 +2,7 @@ import type { Match } from '../game/match.ts';
 import type { Difficulty, GameEvent, Input, MatchPhase, Player, RosterEntry, Stats } from '../game/types.ts';
 
 /** Bump when a message changes shape: phones on different versions say so instead of misreading. */
-export const VERSION = 1;
+export const VERSION = 2;
 
 export const CALLOUTS = ['Attack', 'Defend', 'Help', 'Nice one'] as const;
 
@@ -33,7 +33,10 @@ export type SelfRow = [
   cooldown: number,
   stun: number,
   carrying: 0 | 1,
+  arrived: 0 | 1,
 ];
+/** Portal fields: look, cell of its lower end, seconds left (times 100). The maze gives the other end. */
+export type PortalRow = [kind: number, x: number, y: number, left: number];
 
 export interface Snapshot {
   t: 's';
@@ -43,6 +46,7 @@ export interface Snapshot {
   s: [number, number];
   p: PlayerRow[];
   f: [FlagRow, FlagRow];
+  o: PortalRow[];
   me?: SelfRow;
   /** Last input of the receiver that this snapshot includes. */
   ack?: number;
@@ -102,6 +106,7 @@ export function takeSnapshot(m: Match): Snapshot {
     s: [...m.score],
     p: m.players.map((p) => [hundredths(p.x), hundredths(p.y), hundredths(p.facing), bits(p)]),
     f: [flag(0), flag(1)],
+    o: m.portals.map((p) => [p.kind, Math.floor(p.a.x), Math.floor(p.a.y), hundredths(p.left)]),
   };
 }
 
@@ -116,6 +121,7 @@ export const selfRow = (p: Player): SelfRow => [
   exact(p.cooldown),
   exact(p.stun),
   p.carrying ? 1 : 0,
+  p.arrived ? 1 : 0,
 ];
 
 export const rosterOf = (m: Match): RosterEntry[] =>

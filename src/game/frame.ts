@@ -48,6 +48,7 @@ export function frameOfMatch(m: Match, previous: Positions, ahead: number, me: s
     avatars,
     me: index,
     flags: [flag(0), flag(1)],
+    portals: m.portals,
     cooldown: m.players[index]?.cooldown ?? 0,
     stun: m.players[index]?.stun ?? 0,
   };

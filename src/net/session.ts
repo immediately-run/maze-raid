@@ -1,5 +1,5 @@
 import type { Maze } from '../game/maze.ts';
-import type { Difficulty, FlagState, GameEvent, Input, MatchPhase, RosterEntry, Team } from '../game/types.ts';
+import type { Difficulty, FlagState, GameEvent, Input, MatchPhase, Portal, RosterEntry, Team } from '../game/types.ts';
 import type { LobbyPlayer, Result } from './protocol.ts';
 
 export type Stage = 'connecting' | 'lobby' | 'match' | 'over' | 'gone';
@@ -52,6 +52,7 @@ export interface Frame {
   /** Index of this phone's own avatar, or -1. */
   me: number;
   flags: [FrameFlag, FrameFlag];
+  portals: readonly Portal[];
   /** Seconds until the next dash, and until a tagged player is back. */
   cooldown: number;
   stun: number;

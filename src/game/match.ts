@@ -1,4 +1,4 @@
-import { think, type BotMind } from './bots.ts';
+import { distances, think, type BotMind } from './bots.ts';
 import {
   BOTS,
   CAPTURES_TO_WIN,
@@ -10,6 +10,8 @@ import {
   HUMANS,
   MATCH_TIME,
   MIN_TEAM,
+  PORTAL_GAP,
+  PORTAL_SHIELD,
   RESPAWN_TIME,
   SCORE_DIST,
   SHIELD_TIME,
@@ -18,8 +20,9 @@ import {
 } from './constants.ts';
 import { createMaze, mazeSize, territory, type Maze } from './maze.ts';
 import { stepBody } from './movement.ts';
+import { createPortal, stepPortals } from './portals.ts';
 import { createRng, type Rng } from './rng.ts';
-import type { Difficulty, Flag, GameEvent, Input, MatchPhase, Player, Team } from './types.ts';
+import type { Difficulty, Flag, GameEvent, Input, MatchPhase, Player, Portal, Team } from './types.ts';
 
 export interface Match {
   seed: number;
@@ -33,6 +36,11 @@ export interface Match {
   score: [number, number];
   players: Player[];
   flags: [Flag, Flag];
+  portals: Portal[];
+  /** Seconds until the next portal, counted only while there is room for one. */
+  nextPortal: number;
+  /** Steps from the bottom base to every cell. */
+  fromBase: Int32Array;
   minds: Map<string, BotMind>;
 }
 
@@ -66,6 +74,9 @@ export function createMatch(entrants: Entrant[], difficulty: Difficulty, seed: n
     score: [0, 0],
     players: [],
     flags: [flag(HUMANS), flag(BOTS)],
+    portals: [],
+    nextPortal: PORTAL_GAP[1],
+    fromBase: distances(maze, Math.floor(maze.homes[0].y) * w + Math.floor(maze.homes[0].x)),
     minds: new Map(),
   };
   for (const e of entrants) addPlayer(match, e, HUMANS, true);
@@ -95,6 +106,7 @@ function addPlayer(m: Match, e: Entrant, team: Team, human: boolean): Player {
     cooldown: 0,
     stun: 0,
     carrying: false,
+    arrived: false,
     pace: human ? 1 : team === HUMANS ? ALLY_PACE : PACE[m.difficulty],
     shield: 0,
     facing: team === HUMANS ? -Math.PI / 2 : Math.PI / 2,
@@ -160,16 +172,43 @@ export function stepMatch(m: Match, inputs: ReadonlyMap<string, Input>): GameEve
     return events;
   }
 
+  runPortals(m, events);
   for (const p of m.players) {
     const input = p.auto ? think(m, p) : (inputs.get(p.id) ?? IDLE);
     stepBody(p, input, m.maze);
     if (Math.hypot(p.vx, p.vy) > 0.4) p.facing = Math.atan2(p.vy, p.vx);
     p.shield = Math.max(0, p.shield - DT);
+    travel(m, p, events);
   }
   tagIntruders(m, events);
   for (const flag of m.flags) stepFlag(m, flag, events);
   checkClock(m, events);
   return events;
+}
+
+/** Age the open portals, and now and then make a new one. */
+function runPortals(m: Match, events: GameEvent[]): void {
+  for (const portal of m.portals) portal.left -= DT;
+  m.portals = m.portals.filter((portal) => portal.left > 0);
+  // The bigger mazes have room for two at a time.
+  if (m.portals.length >= (m.maze.w > 11 ? 2 : 1)) return;
+  m.nextPortal -= DT;
+  if (m.nextPortal > 0) return;
+  m.nextPortal = PORTAL_GAP[0] + m.rng() * (PORTAL_GAP[1] - PORTAL_GAP[0]);
+  const portal = createPortal(m.maze, m.rng, m.fromBase, m.portals, [...m.players, ...m.flags]);
+  if (!portal) return;
+  m.portals.push(portal);
+  events.push({ t: 'portal' });
+}
+
+function travel(m: Match, p: Player, events: GameEvent[]): void {
+  const trip = stepPortals(p, m.portals);
+  if (!trip) return;
+  if (!p.carrying) p.shield = Math.max(p.shield, PORTAL_SHIELD);
+  // A bot's plan was made for the place it just left.
+  const mind = m.minds.get(p.id);
+  if (mind) Object.assign(mind, { path: [], patrol: null, nextThink: 0 });
+  events.push({ t: 'warp', who: p.id, ...trip });
 }
 
 /** On your own half, touching an opponent sends them back to their base. */

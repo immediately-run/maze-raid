@@ -49,6 +49,7 @@ export default function Lobby({ session, ui, url, settings, onLeave }: Props) {
           <li>Take the flag from the amber base at the top and carry it to your pink base.</li>
           <li>On your own half, touch a bot to send it home. On theirs, they do that to you.</li>
           <li>The corridor across the middle is safe for everyone.</li>
+          <li>Portals open for a few seconds now and then. Step in and you come out in the other half.</li>
           <li>Flag taken? Tag the thief, then touch the flag to return it.</li>
           <li>Three flags win, or the most when time runs out.</li>
         </ul>

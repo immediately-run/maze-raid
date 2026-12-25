@@ -15,6 +15,10 @@ On your own half, touching a bot sends it back to its base. On their half, they 
 corridor across the middle is safe. Three flags win, or the most after four minutes; a draw goes to
 one minute of next flag wins. Bots fill your team up to three.
 
+Now and then a **portal** opens for ten seconds: a whirl in each half of the maze. Step into one and
+you come out of the other, flag and all. Its ring runs down as it closes, and the map shows where it
+is. The bots use portals too.
+
 | | |
 |---|---|
 | Run | Drag anywhere: a stick appears under your thumb. Or switch on **Tilt** and lean the phone. |

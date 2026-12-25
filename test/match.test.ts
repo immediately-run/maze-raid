@@ -22,7 +22,7 @@ function skipCountdown(m: Match): void {
 }
 
 const body = (x: number, y: number): Body => ({
-  x, y, vx: 0, vy: 0, dash: 0, cooldown: 0, stun: 0, carrying: false, pace: 1,
+  x, y, vx: 0, vy: 0, dash: 0, cooldown: 0, stun: 0, carrying: false, arrived: false, pace: 1,
 });
 
 test('bots finish matches, score, and never leave the maze', () => {

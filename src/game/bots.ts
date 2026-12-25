@@ -1,6 +1,7 @@
-import { DASH_COOLDOWN, TICK_RATE } from './constants.ts';
+import { DASH_COOLDOWN, SPEED, TICK_RATE } from './constants.ts';
 import type { Match } from './match.ts';
 import { DIRS, hasWall, territory, type Maze } from './maze.ts';
+import { isOpen } from './portals.ts';
 import type { Difficulty, Flag, Input, Player, Point, Team } from './types.ts';
 
 /** What a bot remembers between decisions. */
@@ -33,50 +34,76 @@ const cellOf = (p: Point, m: Maze): number =>
 const centre = (cell: number, m: Maze): Point => ({ x: (cell % m.w) + 0.5, y: Math.floor(cell / m.w) + 0.5 });
 const dist = (a: Point, b: Point): number => Math.hypot(a.x - b.x, a.y - b.y);
 
-/** Steps from `from` to every cell; `cost` adds a price for entering a cell. */
-export function distances(m: Maze, from: number, cost?: Uint8Array): Int32Array {
+/** Steps from `from` to every cell, on foot. */
+export function distances(m: Maze, from: number): Int32Array {
   const d = new Int32Array(m.w * m.h).fill(-1);
-  const buckets: number[][] = [[from]];
-  const best = new Int32Array(m.w * m.h).fill(0x7fffffff);
-  best[from] = 0;
-  for (let c = 0; c < buckets.length; c++) {
-    for (const cell of buckets[c] ?? []) {
-      if (d[cell] >= 0) continue;
-      d[cell] = c;
-      const x = cell % m.w;
-      const y = (cell - x) / m.w;
-      for (let k = 0; k < 4; k++) {
-        if (hasWall(m, x, y, k)) continue;
-        const next = (y + DIRS[k].dy) * m.w + x + DIRS[k].dx;
-        const total = c + 1 + (cost ? cost[next] : 0);
-        if (total >= best[next]) continue;
-        best[next] = total;
-        (buckets[total] ??= []).push(next);
-      }
+  const queue = [from];
+  d[from] = 0;
+  for (const cell of queue) {
+    const x = cell % m.w;
+    const y = (cell - x) / m.w;
+    for (let k = 0; k < 4; k++) {
+      if (hasWall(m, x, y, k)) continue;
+      const next = (y + DIRS[k].dy) * m.w + x + DIRS[k].dx;
+      if (d[next] >= 0) continue;
+      d[next] = d[cell] + 1;
+      queue.push(next);
     }
   }
   return d;
 }
 
-function route(m: Maze, from: Point, to: Point, cost?: Uint8Array): Point[] {
-  // Costs apply to the cell being entered, so walk back from the start's own field.
+/**
+ * The way to `to`, through an open portal if that is shorter. Entering one end means standing
+ * on the other, so the search moves between places to stand and keeps which cell to walk into.
+ */
+function route(match: Match, from: Point, to: Point, cost?: Uint8Array): Point[] {
+  const m = match.maze;
   const start = cellOf(from, m);
   const goal = cellOf(to, m);
-  const field = distances(m, start, cost);
+  const exits = new Map<number, { cell: number; steps: number }>();
+  for (const portal of match.portals) {
+    if (!isOpen(portal)) continue;
+    const a = cellOf(portal.a, m);
+    const b = cellOf(portal.b, m);
+    // Whoever stands on an end is reached by walking up to it.
+    if (goal === a || goal === b) continue;
+    // Too far to make it in time: then it is just floor.
+    const steps = portal.left * SPEED * 0.75;
+    exits.set(a, { cell: b, steps });
+    exits.set(b, { cell: a, steps });
+  }
+  const best = new Int32Array(m.w * m.h).fill(0x7fffffff);
+  const came = new Map<number, { stand: number; into: number }>();
+  const buckets: number[][] = [[start]];
+  const done = new Uint8Array(m.w * m.h);
+  best[start] = 0;
+  for (let c = 0; c < buckets.length && !done[goal]; c++) {
+    for (const cell of buckets[c] ?? []) {
+      if (done[cell]) continue;
+      done[cell] = 1;
+      const x = cell % m.w;
+      const y = (cell - x) / m.w;
+      for (let k = 0; k < 4; k++) {
+        if (hasWall(m, x, y, k)) continue;
+        const into = (y + DIRS[k].dy) * m.w + x + DIRS[k].dx;
+        const exit = exits.get(into);
+        const stand = exit && c + 1 < exit.steps ? exit.cell : into;
+        const total = c + 1 + (cost ? cost[stand] : 0);
+        if (total >= best[stand]) continue;
+        best[stand] = total;
+        came.set(stand, { stand: cell, into });
+        (buckets[total] ??= []).push(stand);
+      }
+    }
+  }
   const path: Point[] = [];
   let cell = goal;
-  while (cell !== start && path.length < m.w * m.h) {
-    path.push(centre(cell, m));
-    const x = cell % m.w;
-    const y = (cell - x) / m.w;
-    let prev = cell;
-    for (let k = 0; k < 4; k++) {
-      if (hasWall(m, x, y, k)) continue;
-      const n = (y + DIRS[k].dy) * m.w + x + DIRS[k].dx;
-      if (field[n] >= 0 && field[n] < field[prev]) prev = n;
-    }
-    if (prev === cell) return [];
-    cell = prev;
+  while (cell !== start) {
+    const step = came.get(cell);
+    if (!step) return [];
+    path.push(centre(step.into, m));
+    cell = step.stand;
   }
   path.reverse();
   // Finish on the exact spot, not on the centre of its cell.
@@ -131,7 +158,7 @@ function decide(m: Match, p: Player, mind: BotMind, skill: Skill): void {
   mind.wantsDash = false;
 
   const go = (to: Point, careful: boolean) => {
-    mind.path = route(maze, p, to, careful ? danger(m, p, skill.caution) : undefined);
+    mind.path = route(m, p, to, careful ? danger(m, p, skill.caution) : undefined);
   };
   const maybeDash = (useful: boolean) => {
     mind.wantsDash = useful && p.cooldown === 0 && m.rng() < skill.dash;
@@ -194,7 +221,7 @@ function pickPrey(m: Match, p: Player, mine: Flag, steps: Int32Array, sight: num
 
 /** A little in front of a runner, on their way home, so the chase cuts them off. */
 function ahead(m: Match, thief: Player): Point {
-  const way = route(m.maze, thief, m.maze.homes[thief.team]);
+  const way = route(m, thief, m.maze.homes[thief.team]);
   const spot = way[Math.min(1, way.length - 1)];
   return spot && territory(m.maze, spot.y) !== thief.team ? spot : thief;
 }
@@ -205,13 +232,14 @@ function isDefender(m: Match, p: Player): boolean {
 }
 
 function patrol(m: Match, p: Player, mind: BotMind, around: Point, go: (to: Point, careful: boolean) => void): void {
-  if (!mind.patrol || dist(p, mind.patrol) < 0.5 || dist(mind.patrol, around) > 5) {
+  const onPortal = (at: Point) => m.portals.some((o) => dist(o.a, at) < 0.6 || dist(o.b, at) < 0.6);
+  if (!mind.patrol || onPortal(mind.patrol) || dist(p, mind.patrol) < 0.5 || dist(mind.patrol, around) > 5) {
     const { maze } = m;
     const field = distances(maze, cellOf(around, maze));
     const spots: number[] = [];
     for (let c = 0; c < field.length; c++) {
       const y = Math.floor(c / maze.w) + 0.5;
-      if (field[c] >= 2 && field[c] <= 5 && territory(maze, y) === p.team) spots.push(c);
+      if (field[c] >= 2 && field[c] <= 5 && territory(maze, y) === p.team && !onPortal(centre(c, maze))) spots.push(c);
     }
     mind.patrol = spots.length > 0 ? centre(spots[Math.floor(m.rng() * spots.length)], maze) : { ...around };
   }
