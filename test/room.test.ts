@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { cleanName, packInput, unpackInput, type InputRow } from '../src/net/protocol.ts';
-import { codeFromPath, createCode, openRoom } from '../src/net/room.ts';
+import { codeFromPath, createCode, openRoom } from '../src/peers/room.ts';
 
 test('an invite path gives back its code, and nothing else does', () => {
   const code = createCode();

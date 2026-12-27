@@ -3,31 +3,23 @@ import { createMaze, type Maze } from '../game/maze.ts';
 import { stepBody } from '../game/movement.ts';
 import { portalAt, stepPortals } from '../game/portals.ts';
 import type { Body, MatchPhase, Point, Portal } from '../game/types.ts';
-import { createLink, type Link } from './link.ts';
+import type { PeerRoom } from '../peers/index.ts';
+import { goneAfter, goneOn } from './gone.ts';
 import {
   BIT,
   cleanName,
   flagState,
   packInput,
   unpackInput,
-  VERSION,
   type GuestMessage,
   type HostMessage,
   type InputRow,
+  type Message,
   type Snapshot,
 } from './protocol.ts';
-import { createId, type Room } from './room.ts';
 import type { Frame, FrameFlag, GoneReason, Session } from './session.ts';
 import { lerp, lerpAngle, SessionBase } from './sessionBase.ts';
-import { HOST_ADDRESS, openSignaling, type Signal, type Signaling } from './signaling.ts';
 
-const RESEND_OFFER_MS = 2500;
-/** Nobody answered at all by now: there is no game behind this link. */
-const NO_HOST_MS = 20_000;
-/** The host answered, but the two phones still cannot reach each other. */
-const BLOCKED_MS = 15_000;
-const HOST_SILENCE_MS = 5000;
-const HOST_AWAY_MS = 90_000;
 /** Others are drawn this many ticks in the past, so there is always a next position to move to. */
 const DELAY_TICKS = 4;
 const INPUTS_PER_PACKET = 4;
@@ -37,18 +29,14 @@ const moving = (phase: MatchPhase): boolean => phase === 'play' || phase === 'su
 
 /** A phone that opened an invite link. It predicts its own avatar and is corrected by the host. */
 export class GuestSession extends SessionBase implements Session {
-  private readonly id: string;
   private readonly name: string;
-  private readonly signaling: Signaling;
-  private readonly timers: number[] = [];
-  private link: Link | null = null;
-  private attempt = '';
-  private offer: string | null = null;
-  private triedSince = performance.now();
-  private answeredAt = 0;
-  private joined = false;
-  private heardAt = performance.now();
-  private checkedAt = performance.now();
+  private readonly timer: number;
+  /** Gives up joining when this phone leaves before it is in. */
+  private readonly waiting = new AbortController();
+  private room: PeerRoom<Message> | null = null;
+  private readonly stops: Array<() => void> = [];
+  /** The connection to the host that we have said hello on. */
+  private greeted = 0;
 
   private maze: Maze | null = null;
   private snapshots: Snapshot[] = [];
@@ -63,12 +51,11 @@ export class GuestSession extends SessionBase implements Session {
   private lastStep = performance.now();
   private accumulated = 0;
 
-  constructor(room: Room, id: string, name: string) {
+  constructor(join: (signal: AbortSignal) => Promise<PeerRoom<Message>>, name: string) {
     super({
       stage: 'connecting',
       isHost: false,
-      me: id,
-      code: room.code,
+      me: '',
       players: [],
       difficulty: 'normal',
       playing: false,
@@ -78,125 +65,66 @@ export class GuestSession extends SessionBase implements Session {
       score: [0, 0],
       results: [],
     });
-    this.id = id;
     this.name = cleanName(name);
-    this.signaling = openSignaling(room, id, this.onSignal);
-    this.timers.push(
-      window.setInterval(this.pump, 1000 / 60),
-      window.setInterval(this.check, 1000),
-      window.setInterval(() => this.sendOffer(), RESEND_OFFER_MS),
-      window.setInterval(() => this.send({ t: 'ping' }), 2000),
+    this.timer = window.setInterval(this.pump, 1000 / 60);
+    join(this.waiting.signal).then(
+      (room) => this.enter(room),
+      (error: unknown) => this.end(goneOn(error)),
     );
-    window.addEventListener('pagehide', this.leave);
-    void this.dial();
   }
 
   // ---- connection
 
-  /** Start a fresh connection attempt; the previous one, if any, is over. */
-  private async dial(): Promise<void> {
-    const attempt = createId();
-    this.attempt = attempt;
-    this.offer = null;
-    this.answeredAt = 0;
-    const old = this.link;
-    const link = createLink({
-      onOpen: () => {
-        if (this.link !== link) return;
-        this.heardAt = performance.now();
-        this.send({ t: 'hello', version: VERSION, name: this.name });
-      },
-      onMessage: (message) => {
-        if (this.link === link) this.onMessage(message as HostMessage);
-      },
-      onClose: () => {
-        if (this.link === link && this.ui.stage !== 'gone') this.reconnect();
-      },
-    });
-    this.link = link;
-    old?.close();
-    const sdp = await link.offer();
-    if (this.attempt !== attempt) return;
-    this.offer = sdp;
-    // The relay sockets may still be opening on the first try; the resend timer covers that.
-    this.sendOffer();
-  }
-
-  private sendOffer(): void {
-    if (!this.offer || this.answeredAt > 0) return;
-    void this.signaling.send({
-      kind: 'offer',
-      from: this.id,
-      to: HOST_ADDRESS,
-      attempt: this.attempt,
-      sdp: this.offer,
-    });
-  }
-
-  private onSignal = (signal: Signal): void => {
-    if (signal.attempt !== this.attempt || this.answeredAt > 0) return;
-    if (signal.kind === 'full') return this.end('full');
-    if (signal.kind !== 'answer') return;
-    this.answeredAt = performance.now();
-    this.link?.accept(signal.sdp).catch(() => this.link?.close());
-  };
-
-  private reconnect(): void {
-    if (this.joined) {
-      this.joined = false;
-      this.triedSince = performance.now();
-      this.update({ trouble: 'reconnecting' });
-    }
-    // A short pause, so a connection that fails at once does not spin.
-    window.setTimeout(() => {
-      if (this.ui.stage !== 'gone') void this.dial();
-    }, 400);
-  }
-
-  private check = (): void => {
-    const now = performance.now();
-    // This phone was asleep: what looks like silence was us not listening.
-    if (now - this.checkedAt > 3000) {
-      this.heardAt = now;
-      this.triedSince = Math.max(this.triedSince, now - 5000);
-    }
-    this.checkedAt = now;
-    if (this.ui.stage === 'gone') return;
-    if (this.joined) {
-      const patience = this.ui.trouble === 'host-away' ? HOST_AWAY_MS : HOST_SILENCE_MS;
-      if (now - this.heardAt > patience) this.link?.close();
+  private enter(room: PeerRoom<Message>): void {
+    if (this.waiting.signal.aborted) {
+      room.leave();
       return;
     }
-    if (this.answeredAt > 0 && now - this.answeredAt > BLOCKED_MS) return this.end('blocked');
-    if (this.answeredAt === 0 && now - this.triedSince > NO_HOST_MS) {
-      this.end(this.ui.trouble === 'reconnecting' ? 'lost' : 'no-host');
-    }
+    this.room = room;
+    this.update({ me: room.me });
+    this.stops.push(
+      room.onPeers(this.greet),
+      room.onState((state, why) => {
+        if (state === 'closed') this.end(goneAfter(why));
+        else if (state === 'reconnecting') this.update({ trouble: 'reconnecting' });
+      }),
+      room.onMessage((from, message) => {
+        if (from === room.hub) this.onMessage(message);
+      }),
+    );
+    this.greet();
+  }
+
+  /** Nothing is sent again after a reconnect, so each new connection starts with a hello. */
+  private greet = (): void => {
+    const host = this.room?.peers.find((p) => p.id === this.room?.hub);
+    if (host?.state !== 'connected' || host.connection === this.greeted) return;
+    this.greeted = host.connection;
+    this.send({ t: 'hello', name: this.name });
   };
 
   private end(reason: GoneReason): void {
-    this.update({ stage: 'gone', gone: reason, trouble: null });
+    if (this.waiting.signal.aborted) return;
     this.shutDown();
+    this.update({ stage: 'gone', gone: reason, trouble: null });
   }
 
   private shutDown(): void {
-    for (const t of this.timers) clearInterval(t);
-    window.removeEventListener('pagehide', this.leave);
-    this.signaling.close();
-    const link = this.link;
-    this.link = null;
-    window.setTimeout(() => link?.close(), 200);
+    clearInterval(this.timer);
+    for (const stop of this.stops) stop();
+    this.waiting.abort();
   }
 
-  private send(message: GuestMessage): void {
-    this.link?.send(message);
+  private send(message: GuestMessage, lane: 'reliable' | 'fast' = 'reliable'): void {
+    this.room?.send(message, { to: this.room.hub, lane });
   }
 
   leave = (): void => {
-    this.send({ t: 'bye' });
-    if (this.ui.stage !== 'gone') this.end('lost');
+    this.shutDown();
+    this.room?.leave();
   };
 
-  callout = (index: number): void => this.send({ t: 'callout', callout: index });
+  callout = (index: number): void => this.send({ t: 'call', callout: index });
 
   start = (): void => undefined;
   toLobby = (): void => undefined;
@@ -204,13 +132,10 @@ export class GuestSession extends SessionBase implements Session {
 
   // ---- messages in
 
-  private onMessage(message: HostMessage): void {
-    if (typeof message !== 'object' || message === null) return;
-    this.heardAt = performance.now();
+  private onMessage(message: Message): void {
     switch (message.t) {
       case 'lobby': {
         const { players, difficulty, playing } = message;
-        this.joined = true;
         // The host leads: outside a match, everyone sees the lobby unless results are up.
         const waiting = this.ui.stage === 'connecting' || (this.ui.stage === 'match' && !playing);
         const trouble = this.ui.trouble === 'reconnecting' ? null : this.ui.trouble;
@@ -218,7 +143,6 @@ export class GuestSession extends SessionBase implements Session {
         return;
       }
       case 'start':
-        this.joined = true;
         this.begin(message);
         return;
       case 'roster':
@@ -235,12 +159,6 @@ export class GuestSession extends SessionBase implements Session {
         return;
       case 'away':
         this.update({ trouble: message.away ? 'host-away' : null });
-        return;
-      case 'refuse':
-        this.end(message.reason);
-        return;
-      case 'bye':
-        this.end('host-left');
         return;
       case 's':
         this.onSnapshot(message);
@@ -332,11 +250,10 @@ export class GuestSession extends SessionBase implements Session {
         this.before = { x: this.body.x, y: this.body.y };
         this.error = { x: 0, y: 0 };
       }
-      this.link?.sendFast({
-        t: 'i',
-        n: this.inputNumber,
-        i: this.pending.slice(-INPUTS_PER_PACKET).map((p) => p.row),
-      } satisfies GuestMessage);
+      this.send(
+        { t: 'i', n: this.inputNumber, i: this.pending.slice(-INPUTS_PER_PACKET).map((p) => p.row) },
+        'fast',
+      );
     }
     const fade = Math.exp(-10 * elapsed);
     this.error = { x: this.error.x * fade, y: this.error.y * fade };
@@ -353,7 +270,7 @@ export class GuestSession extends SessionBase implements Session {
     const t = b.k > a.k ? Math.max(0, Math.min(1, (tick - a.k) / (b.k - a.k))) : 1;
 
     const { roster } = this.ui;
-    const me = roster.findIndex((r) => r.id === this.id);
+    const me = roster.findIndex((r) => r.id === this.ui.me);
     const step = Math.min(1, (this.accumulated + (now - this.lastStep) / 1000) / DT);
     const avatars = b.p.slice(0, roster.length).map((to, index) => {
       const from = a.p[index] ?? to;

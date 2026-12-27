@@ -3,8 +3,11 @@ import type { Happening, SessionUi } from './session.ts';
 
 const IDLE: Input = { mx: 0, my: 0, dash: false };
 
+let sessions = 0;
+
 /** The parts of a session that do not depend on who hosts: listeners, UI state, controls. */
 export class SessionBase {
+  readonly key = ++sessions;
   protected ui: SessionUi;
   private readonly listeners = new Set<() => void>();
   private readonly happenings = new Set<(h: Happening) => void>();

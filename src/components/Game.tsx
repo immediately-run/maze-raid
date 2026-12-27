@@ -8,12 +8,13 @@ import Results from './Results.tsx';
 
 interface Props {
   session: Session;
-  inviteUrl: (code: string) => string;
+  inviteUrl: string;
   settings: ControlSettings;
   muted: boolean;
   onMuted: (muted: boolean) => void;
   onLeave: () => void;
-  onRetry: () => void;
+  /** Null when there is no invite to follow again. */
+  onRetry: (() => void) | null;
 }
 
 export default function Game({ session, inviteUrl, settings, muted, onMuted, onLeave, onRetry }: Props) {
@@ -32,7 +33,7 @@ export default function Game({ session, inviteUrl, settings, muted, onMuted, onL
         </main>
       );
     case 'lobby':
-      return <Lobby session={session} ui={ui} url={inviteUrl(ui.code)} settings={settings} onLeave={onLeave} />;
+      return <Lobby session={session} ui={ui} url={inviteUrl} settings={settings} onLeave={onLeave} />;
     case 'match':
       return (
         <Play session={session} ui={ui} settings={settings} muted={muted} onMuted={onMuted} onLeave={onLeave} />

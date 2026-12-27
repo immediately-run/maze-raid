@@ -2,7 +2,7 @@ import type { Match } from '../game/match.ts';
 import type { Difficulty, GameEvent, Input, MatchPhase, Player, RosterEntry, Stats } from '../game/types.ts';
 
 /** Bump when a message changes shape: phones on different versions say so instead of misreading. */
-export const VERSION = 2;
+export const VERSION = 3;
 
 export const CALLOUTS = ['Attack', 'Defend', 'Help', 'Nice one'] as const;
 
@@ -62,18 +62,17 @@ export type HostMessage =
   | { t: 'over'; score: [number, number]; results: Result[] }
   | { t: 'callout'; from: string; callout: number }
   | { t: 'away'; away: boolean }
-  | { t: 'refuse'; reason: 'full' | 'version' }
-  | { t: 'pong' }
-  | { t: 'bye' }
   | Snapshot;
 
 export type GuestMessage =
-  | { t: 'hello'; version: number; name: string }
-  | { t: 'callout'; callout: number }
-  | { t: 'ping' }
-  | { t: 'bye' }
+  /** Sent on every new connection; the host answers with everything the guest needs. */
+  | { t: 'hello'; name: string }
+  | { t: 'call'; callout: number }
   /** The newest input's number and the last few inputs, newest last, to survive packet loss. */
   | { t: 'i'; n: number; i: InputRow[] };
+
+/** A peer room carries one type of message, whichever way it goes. */
+export type Message = HostMessage | GuestMessage;
 
 export const MAX_NAME = 14;
 export const cleanName = (name: unknown): string =>
