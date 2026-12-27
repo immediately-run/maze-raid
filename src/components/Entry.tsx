@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import type { ControlSettings } from '../hooks/useControls.ts';
 import { MAX_NAME } from '../net/protocol.ts';
+import { PeerRoomError } from '../peers/index.ts';
 import Attract from './Attract.tsx';
 import ControlPicker from './ControlPicker.tsx';
 
@@ -20,9 +21,10 @@ export default function Entry({ invited, name, onName, settings, onEnter }: Prop
   const enter = (as: 'host' | 'guest') => {
     setBusy(true);
     setFailed(false);
-    onEnter(as).catch(() => {
+    onEnter(as).catch((error: unknown) => {
       setBusy(false);
-      setFailed(true);
+      // Saying no to the platform's question is an answer, not a failure.
+      setFailed(!(error instanceof PeerRoomError && error.code === 'cancelled'));
     });
   };
   const submit = (e: FormEvent) => {

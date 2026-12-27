@@ -5,14 +5,25 @@ import type { LobbyPlayer, Result } from './protocol.ts';
 export type Stage = 'connecting' | 'lobby' | 'match' | 'over' | 'gone';
 
 /** Why a session ended, for the screen that says so. */
-export type GoneReason = 'no-host' | 'blocked' | 'lost' | 'host-left' | 'full' | 'version';
+export type GoneReason =
+  | 'no-host'
+  | 'blocked'
+  | 'lost'
+  | 'host-left'
+  | 'full'
+  | 'version'
+  | 'old-link'
+  | 'no-entry'
+  | 'removed'
+  | 'stopped'
+  | 'unsupported';
 
 /** What the screens show. Replaced, never mutated, so React can compare it. */
 export interface SessionUi {
   stage: Stage;
   isHost: boolean;
+  /** This phone's id in the game; empty while connecting. */
   me: string;
-  code: string;
   players: LobbyPlayer[];
   difficulty: Difficulty;
   /** The host has a match running that this phone is not in yet. */
@@ -64,6 +75,8 @@ export type Happening =
 
 /** A game as one phone sees it. The host and the guests implement it differently. */
 export interface Session {
+  /** Different for every session, for React to tell them apart. */
+  readonly key: number;
   subscribe: (listener: () => void) => () => void;
   getUi: () => SessionUi;
   onHappening: (listener: (h: Happening) => void) => () => void;

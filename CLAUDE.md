@@ -6,13 +6,17 @@ Capture the flag in a maze: people on their own phones against bots, over WebRTC
   one player (host and guests run the same function, so prediction is exact), `bots.ts` steers.
   `portals.ts` places portals and moves people through them; guests predict that as well.
 - `src/net/`: `hostSession.ts` runs the match on the phone that made the room; `guestSession.ts`
-  predicts its own avatar and is corrected. `link.ts` is one WebRTC connection. `signaling.ts`
-  carries only the sealed handshake, over public relays.
+  predicts its own avatar and is corrected. Both talk through a `PeerRoom` and know nothing of WebRTC.
+  `protocol.ts` has the messages, `decode.ts` checks every one that arrives.
+- `src/peers/`: a stand-in for the platform's proposed peer rooms, over our own WebRTC. Import only its
+  `index.ts`, and keep to the draft's names and meanings; its `README.md` says how to switch. `link.ts` is
+  one connection. `signaling.ts` carries only the sealed handshake, over public relays.
 - `src/input/`: floating stick, keys and tilt. `src/render/`: the canvas.
 - `src/components/`: one screen or part per file.
 
-A change to a message's shape bumps `VERSION` in `src/net/protocol.ts`. `npm test` runs the rules,
-tilt and room tests in Node; to check networking, open the app in two browser windows.
+A change to a message's shape bumps `VERSION` in `src/net/protocol.ts` and needs its check in
+`decode.ts`, or the message is dropped. `npm test` runs the rules, the tilt, the decoder and both sessions
+over a room in memory (`test/fakeRoom.ts`) in Node; to check WebRTC itself, open the app in two browser windows.
 
 It is also an **immediately.run app**: React + TypeScript that loads from GitHub and transpiles in
 the browser (no server, no build step at runtime). Keep the rules below or the app breaks *only*

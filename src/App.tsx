@@ -11,19 +11,22 @@ import { randomName } from './lib/names.ts';
 import { setMuted, unlockSound } from './lib/sound.ts';
 import { GuestSession } from './net/guestSession.ts';
 import { HostSession } from './net/hostSession.ts';
-import { codeFromPath, createCode, createId, openRoom } from './net/room.ts';
+import { HOST_ROOM, ROOM } from './net/rooms.ts';
 import type { Session } from './net/session.ts';
+import { codeFromPath, joinPeerRoom, openPeerRoom } from './peers/index.ts';
 
 export default function App() {
   const { path, inviteUrl } = usePlace();
   const settings = useControls();
   const [name, setName] = useState(randomName);
   const [muted, setMutedState] = useState(false);
-  const [session, setSession] = useState<Session | null>(null);
+  /** `code` is what the invite link to this game carries. */
+  const [game, setGame] = useState<{ session: Session; code: string } | null>(null);
   /** An invite this phone is done with: the address still names it, but it is not the plan. */
   const [declined, setDeclined] = useState<string | null>(null);
   const linked = codeFromPath(path);
   const invite = linked === declined ? null : linked;
+  const session = game?.session;
 
   useEffect(() => () => session?.leave(), [session]);
   useEffect(() => setMuted(muted), [muted]);
@@ -31,31 +34,34 @@ export default function App() {
   const enter = useCallback(
     async (as: 'host' | 'guest') => {
       unlockSound();
-      if (as === 'guest' && invite) setSession(new GuestSession(await openRoom(invite), createId(), name));
-      else {
+      if (as === 'guest' && invite) {
+        const join = (signal: AbortSignal) => joinPeerRoom(ROOM, { code: invite, signal });
+        setGame({ session: new GuestSession(join, name), code: invite });
+      } else {
+        const room = await openPeerRoom(HOST_ROOM);
         if (invite) setDeclined(invite);
-        setSession(new HostSession(await openRoom(createCode()), createId(), name));
+        setGame({ session: new HostSession(room, name), code: room.code });
       }
     },
     [invite, name],
   );
 
-  if (!session) {
+  if (!game) {
     return <Entry invited={invite !== null} name={name} onName={setName} settings={settings} onEnter={enter} />;
   }
   return (
     <Game
-      key={session.getUi().me}
-      session={session}
-      inviteUrl={inviteUrl}
+      key={game.session.key}
+      session={game.session}
+      inviteUrl={inviteUrl(game.code)}
       settings={settings}
       muted={muted}
       onMuted={setMutedState}
       onLeave={() => {
         if (invite) setDeclined(invite);
-        setSession(null);
+        setGame(null);
       }}
-      onRetry={() => void enter('guest')}
+      onRetry={invite ? () => void enter('guest') : null}
     />
   );
 }
